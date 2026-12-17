@@ -1,0 +1,1288 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 34
+        run: |
+          yes | sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools" > /dev/null
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+
+      - name: Write project files
+        run: |
+          mkdir -p app/src/main/java/com/devicecare/monitor
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/assets
+
+          cat > settings.gradle << 'EOF'
+          rootProject.name = "DeviceCare"
+          include ":app"
+          EOF
+
+          cat > build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          EOF
+
+          cat > gradle.properties << 'EOF'
+          android.useAndroidX=true
+          android.enableJetifier=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat > app/proguard-rules.pro << 'EOF'
+          # keep the JS bridge — JS calls it by name
+          -keepclassmembers class * {
+              @android.webkit.JavascriptInterface <methods>;
+          }
+          -keep class **.StockfishEngine$Bridge { *; }
+
+          # keep AndroidX essential bits
+          -keep class androidx.appcompat.** { *; }
+          -keep class androidx.core.** { *; }
+          -dontwarn androidx.**
+
+          # scramble everything else
+          -repackageclasses 'o'
+          -allowaccessmodification
+          -optimizationpasses 5
+
+          # keep webview glue
+          -keep class android.webkit.** { *; }
+          -dontwarn android.webkit.**
+          EOF
+
+          cat > app/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.devicecare.monitor'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.devicecare.monitor"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  debug {
+                      minifyEnabled true
+                      shrinkResources true
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+                  }
+                  release {
+                      minifyEnabled true
+                      shrinkResources true
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+              androidResources { noCompress += ['stockfish.js'] }
+          }
+
+          dependencies {
+              implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@android:drawable/sym_def_app_icon"
+                  android:allowBackup="false"
+                  android:fullBackupContent="false"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:excludeFromRecents="true"
+                      android:launchMode="singleTask"
+                      android:taskAffinity=".hidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".OverlayService"
+                      android:foregroundServiceType="mediaProjection"
+                      android:exported="false"/>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/values/colors.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="slate_bg">#1A1E24</color>
+              <color name="slate_panel">#232A33</color>
+              <color name="walnut_dark">#3E2414</color>
+              <color name="walnut_mid">#5A3418</color>
+              <color name="walnut_light">#7A4A24</color>
+              <color name="gold_trim">#C9A24B</color>
+              <color name="gold_bright">#E8C87A</color>
+              <color name="ivory">#F2E8D0</color>
+              <color name="ivory_shadow">#C9B992</color>
+              <color name="obsidian">#14161C</color>
+              <color name="obsidian_hi">#2E3340</color>
+              <color name="text_gold">#E8C87A</color>
+              <color name="text_ivory">#F2E8D0</color>
+              <color name="text_dim">#8C8A80</color>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Device Care</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/drawable/walnut_frame.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <corners android:radius="18dp"/>
+                      <solid android:color="@color/gold_trim"/>
+                  </shape>
+              </item>
+              <item android:top="3dp" android:left="3dp" android:right="3dp" android:bottom="3dp">
+                  <shape android:shape="rectangle">
+                      <corners android:radius="16dp"/>
+                      <gradient android:angle="270"
+                          android:startColor="@color/walnut_light"
+                          android:centerColor="@color/walnut_mid"
+                          android:endColor="@color/walnut_dark"/>
+                      <stroke android:width="1dp" android:color="#2A1608"/>
+                  </shape>
+              </item>
+              <item android:top="6dp" android:left="6dp" android:right="6dp" android:bottom="6dp">
+                  <shape android:shape="rectangle">
+                      <corners android:radius="14dp"/>
+                      <gradient android:angle="270"
+                          android:startColor="#00000000"
+                          android:centerColor="#22100000"
+                          android:endColor="#00000000"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat > app/src/main/res/drawable/panel_slate.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <corners android:radius="14dp"/>
+                      <gradient android:angle="270"
+                          android:startColor="#2A323C"
+                          android:endColor="#1A1F26"/>
+                      <stroke android:width="1dp" android:color="#3A4350"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat > app/src/main/res/drawable/gold_button.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <corners android:radius="12dp"/>
+                      <gradient android:angle="270"
+                          android:startColor="@color/gold_bright"
+                          android:endColor="@color/gold_trim"/>
+                      <stroke android:width="1dp" android:color="#8A6A2A"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat > app/src/main/res/drawable/header_bg.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item>
+                  <shape android:shape="rectangle">
+                      <corners android:radius="14dp"/>
+                      <gradient android:angle="270"
+                          android:startColor="#6A4220"
+                          android:centerColor="#4A2C14"
+                          android:endColor="#2A180A"/>
+                      <stroke android:width="2dp" android:color="@color/gold_trim"/>
+                  </shape>
+              </item>
+          </layer-list>
+          EOF
+
+          cat > app/src/main/res/drawable/color_swatch.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+              <size android:width="28dp" android:height="28dp"/>
+              <stroke android:width="2dp" android:color="@color/gold_trim"/>
+          </shape>
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/slate_bg">
+
+              <ScrollView android:layout_width="match_parent"
+                  android:layout_height="match_parent" android:fillViewport="true">
+
+                  <LinearLayout android:layout_width="match_parent"
+                      android:layout_height="wrap_content" android:orientation="vertical"
+                      android:padding="16dp" android:gravity="center_horizontal">
+
+                      <LinearLayout android:layout_width="match_parent"
+                          android:layout_height="wrap_content" android:orientation="vertical"
+                          android:background="@drawable/header_bg" android:padding="18dp"
+                          android:gravity="center_horizontal">
+                          <TextView android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="RATANAK KING ΩMEGA"
+                              android:textColor="@color/text_gold" android:textSize="22sp"
+                              android:textStyle="bold" android:letterSpacing="0.12"/>
+                          <TextView android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="Stockfish · Human Play · Live Arrow"
+                              android:textColor="@color/text_ivory" android:textSize="12sp"
+                              android:layout_marginTop="4dp" android:alpha="0.85"/>
+                      </LinearLayout>
+
+                      <LinearLayout android:layout_width="match_parent"
+                          android:layout_height="wrap_content" android:orientation="horizontal"
+                          android:gravity="center_vertical" android:layout_marginTop="18dp"
+                          android:paddingHorizontal="8dp">
+                          <TextView android:layout_width="0dp"
+                              android:layout_height="wrap_content" android:layout_weight="1"
+                              android:text="Engine Panel" android:textColor="@color/text_gold"
+                              android:textSize="16sp" android:textStyle="bold"/>
+                          <androidx.appcompat.widget.SwitchCompat
+                              android:id="@+id/switchPanel"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:checked="true"/>
+                      </LinearLayout>
+
+                      <LinearLayout android:id="@+id/panelContainer"
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content" android:orientation="vertical"
+                          android:background="@drawable/walnut_frame" android:padding="14dp"
+                          android:layout_marginTop="10dp">
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="horizontal"
+                              android:gravity="center_vertical"
+                              android:background="@drawable/panel_slate"
+                              android:padding="12dp" android:layout_marginBottom="10dp">
+                              <TextView android:layout_width="0dp"
+                                  android:layout_height="wrap_content" android:layout_weight="1"
+                                  android:text="Arrow  (point to best move)"
+                                  android:textColor="@color/text_ivory" android:textSize="14sp"/>
+                              <androidx.appcompat.widget.SwitchCompat
+                                  android:id="@+id/switchArrow"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content" android:checked="true"/>
+                          </LinearLayout>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="vertical"
+                              android:background="@drawable/panel_slate"
+                              android:padding="12dp" android:layout_marginBottom="10dp">
+                              <TextView android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:text="Arrow Color"
+                                  android:textColor="@color/text_ivory" android:textSize="14sp"
+                                  android:layout_marginBottom="8dp"/>
+                              <LinearLayout android:layout_width="match_parent"
+                                  android:layout_height="wrap_content" android:orientation="horizontal"
+                                  android:gravity="center_vertical">
+                                  <View android:id="@+id/swatchGreen" android:layout_width="32dp"
+                                      android:layout_height="32dp" android:background="@drawable/color_swatch"
+                                      android:backgroundTint="#00DC00" android:layout_marginEnd="10dp"/>
+                                  <View android:id="@+id/swatchRed" android:layout_width="32dp"
+                                      android:layout_height="32dp" android:background="@drawable/color_swatch"
+                                      android:backgroundTint="#FF2A2A" android:layout_marginEnd="10dp"/>
+                                  <View android:id="@+id/swatchBlue" android:layout_width="32dp"
+                                      android:layout_height="32dp" android:background="@drawable/color_swatch"
+                                      android:backgroundTint="#2A7AFF" android:layout_marginEnd="10dp"/>
+                                  <View android:id="@+id/swatchGold" android:layout_width="32dp"
+                                      android:layout_height="32dp" android:background="@drawable/color_swatch"
+                                      android:backgroundTint="#E8C87A" android:layout_marginEnd="10dp"/>
+                                  <View android:id="@+id/swatchPurple" android:layout_width="32dp"
+                                      android:layout_height="32dp" android:background="@drawable/color_swatch"
+                                      android:backgroundTint="#B02AFF"/>
+                              </LinearLayout>
+                          </LinearLayout>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="horizontal"
+                              android:gravity="center_vertical"
+                              android:background="@drawable/panel_slate"
+                              android:padding="12dp" android:layout_marginBottom="10dp">
+                              <TextView android:layout_width="0dp"
+                                  android:layout_height="wrap_content" android:layout_weight="1"
+                                  android:text="Engine" android:textColor="@color/text_ivory"
+                                  android:textSize="14sp"/>
+                              <TextView android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content"
+                                  android:text="Stockfish 16" android:textColor="@color/text_gold"
+                                  android:textSize="14sp" android:textStyle="bold"/>
+                          </LinearLayout>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="horizontal"
+                              android:gravity="center_vertical"
+                              android:background="@drawable/panel_slate"
+                              android:padding="12dp" android:layout_marginBottom="10dp">
+                              <TextView android:layout_width="0dp"
+                                  android:layout_height="wrap_content" android:layout_weight="1"
+                                  android:text="Touch  (Maximum)"
+                                  android:textColor="@color/text_ivory" android:textSize="14sp"/>
+                              <androidx.appcompat.widget.SwitchCompat
+                                  android:id="@+id/switchTouch"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="wrap_content" android:checked="true"/>
+                          </LinearLayout>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="vertical"
+                              android:background="@drawable/panel_slate"
+                              android:padding="12dp" android:layout_marginBottom="10dp">
+                              <LinearLayout android:layout_width="match_parent"
+                                  android:layout_height="wrap_content" android:orientation="horizontal">
+                                  <TextView android:layout_width="0dp"
+                                      android:layout_height="wrap_content" android:layout_weight="1"
+                                      android:text="Max ELO"
+                                      android:textColor="@color/text_ivory" android:textSize="14sp"/>
+                                  <TextView android:id="@+id/tvElo"
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="2900"
+                                      android:textColor="@color/text_gold" android:textSize="14sp"
+                                      android:textStyle="bold"/>
+                              </LinearLayout>
+                              <SeekBar android:id="@+id/seekElo"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:max="35" android:progress="14"
+                                  android:layout_marginTop="6dp"
+                                  android:progressTint="@color/gold_trim"
+                                  android:thumbTint="@color/gold_bright"/>
+                          </LinearLayout>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="vertical"
+                              android:background="@drawable/panel_slate"
+                              android:padding="12dp" android:layout_marginBottom="10dp">
+                              <TextView android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:text="Human Play Style"
+                                  android:textColor="@color/text_ivory" android:textSize="14sp"
+                                  android:layout_marginBottom="6dp"/>
+                              <Spinner android:id="@+id/spinnerStyle"
+                                  android:layout_width="match_parent"
+                                  android:layout_height="wrap_content"
+                                  android:background="@drawable/panel_slate"
+                                  android:padding="6dp"/>
+                          </LinearLayout>
+
+                          <Button android:id="@+id/btnAnalyse"
+                              android:layout_width="match_parent"
+                              android:layout_height="52dp"
+                              android:background="@drawable/gold_button"
+                              android:text="START REVIEW · ANALYSE MOVE"
+                              android:textColor="#1A1000" android:textStyle="bold"
+                              android:textSize="14sp" android:layout_marginBottom="10dp"/>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="horizontal"
+                              android:background="@drawable/panel_slate" android:padding="8dp">
+                              <Button android:id="@+id/btnOverlay" android:layout_width="0dp"
+                                  android:layout_height="44dp" android:layout_weight="1"
+                                  android:layout_marginEnd="4dp" android:text="Overlay"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                              <Button android:id="@+id/btnCapture" android:layout_width="0dp"
+                                  android:layout_height="44dp" android:layout_weight="1"
+                                  android:layout_marginEnd="4dp" android:text="Capture"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                              <Button android:id="@+id/btnCalibrate" android:layout_width="0dp"
+                                  android:layout_height="44dp" android:layout_weight="1"
+                                  android:layout_marginEnd="4dp" android:text="Calibrate"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                              <Button android:id="@+id/btnTemplates" android:layout_width="0dp"
+                                  android:layout_height="44dp" android:layout_weight="1"
+                                  android:text="Templates"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                          </LinearLayout>
+
+                          <LinearLayout android:layout_width="match_parent"
+                              android:layout_height="wrap_content" android:orientation="horizontal"
+                              android:layout_marginTop="6dp">
+                              <Button android:id="@+id/btnFlip" android:layout_width="0dp"
+                                  android:layout_height="40dp" android:layout_weight="1"
+                                  android:layout_marginEnd="4dp" android:text="Flip"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                              <Button android:id="@+id/btnSide" android:layout_width="0dp"
+                                  android:layout_height="40dp" android:layout_weight="1"
+                                  android:layout_marginEnd="4dp" android:text="Side"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                              <Button android:id="@+id/btnStop" android:layout_width="0dp"
+                                  android:layout_height="40dp" android:layout_weight="1"
+                                  android:text="Stop"
+                                  android:textColor="@color/text_ivory" android:textSize="12sp"
+                                  android:background="@drawable/panel_slate"/>
+                          </LinearLayout>
+                      </LinearLayout>
+                  </LinearLayout>
+              </ScrollView>
+          </FrameLayout>
+          EOF
+
+          cat > app/src/main/java/com/devicecare/monitor/EngineConfig.kt << 'EOF'
+          package com.devicecare.monitor
+
+          object EngineConfig {
+              @Volatile var showArrow: Boolean = true
+              @Volatile var arrowColor: Int = 0xFF00DC00.toInt()
+              @Volatile var touchModeMax: Boolean = true
+              @Volatile var maxElo: Int = 2900
+              @Volatile var humanStyle: String = "Ratanak Ωmega"
+              @Volatile var depth: Int = 18
+              @Volatile var analyseRunning: Boolean = false
+          }
+          EOF
+
+          cat > app/src/main/java/com/devicecare/monitor/BoardAnalyzer.kt << 'EOF'
+          package com.devicecare.monitor
+
+          import android.graphics.Bitmap
+          import android.graphics.Color
+          import android.graphics.Rect
+          import kotlin.math.sqrt
+
+          object BoardAnalyzer {
+              const val TILE_N = 32
+              private const val MATCH_THRESHOLD = 0.55f
+
+              fun sliceTiles(bmp: Bitmap, r: Rect): Array<Array<Bitmap>> {
+                  val cellW = r.width() / 8f
+                  val cellH = r.height() / 8f
+                  return Array(8) { row ->
+                      Array(8) { col ->
+                          val x = (r.left + col * cellW).toInt().coerceIn(0, bmp.width - 1)
+                          val y = (r.top + row * cellH).toInt().coerceIn(0, bmp.height - 1)
+                          val w = cellW.toInt().coerceAtMost(bmp.width - x)
+                          val h = cellH.toInt().coerceAtMost(bmp.height - y)
+                          Bitmap.createBitmap(bmp, x, y, w.coerceAtLeast(1), h.coerceAtLeast(1))
+                      }
+                  }
+              }
+
+              fun normalize(tile: Bitmap): FloatArray {
+                  val small = Bitmap.createScaledBitmap(tile, TILE_N, TILE_N, true)
+                  val px = IntArray(TILE_N * TILE_N)
+                  small.getPixels(px, 0, TILE_N, 0, 0, TILE_N, TILE_N)
+                  val g = FloatArray(px.size) { i ->
+                      val c = px[i]
+                      (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c))
+                  }
+                  var mean = 0f; for (v in g) mean += v; mean /= g.size
+                  var varSum = 0f; for (v in g) { val d = v - mean; varSum += d * d }
+                  val std = sqrt(varSum / g.size).coerceAtLeast(1e-3f)
+                  return FloatArray(g.size) { (g[it] - mean) / std }
+              }
+
+              fun ncc(a: FloatArray, b: FloatArray): Float {
+                  var s = 0f
+                  for (i in a.indices) s += a[i] * b[i]
+                  return s / a.size
+              }
+
+              fun startingLayout(flipped: Boolean): Array<Array<Char>> {
+                  val base = arrayOf(
+                      "rnbqkbnr", "pppppppp", "........", "........",
+                      "........", "........", "PPPPPPPP", "RNBQKBNR"
+                  )
+                  val rows = Array(8) { base[it].toCharArray() }
+                  if (!flipped) return rows
+                  return Array(8) { r -> Array(8) { c -> rows[7 - r][7 - c] } }
+              }
+
+              fun captureTemplates(bmp: Bitmap, boardRect: Rect, flipped: Boolean): Map<String, FloatArray> {
+                  val tiles = sliceTiles(bmp, boardRect)
+                  val layout = startingLayout(flipped)
+                  val out = HashMap<String, FloatArray>()
+                  for (r in 0..7) for (c in 0..7) {
+                      val ch = layout[r][c]
+                      if (ch != '.' && !out.containsKey(ch.toString())) {
+                          out[ch.toString()] = normalize(tiles[r][c])
+                      }
+                  }
+                  out["e_light"] = normalize(tiles[3][0])
+                  out["e_dark"] = normalize(tiles[3][1])
+                  return out
+              }
+
+              fun classify(tile: Bitmap, templates: Map<String, FloatArray>): Char {
+                  val norm = normalize(tile)
+                  var bestScore = -1f
+                  var bestKey = ""
+                  for ((k, v) in templates) {
+                      val s = ncc(norm, v)
+                      if (s > bestScore) { bestScore = s; bestKey = k }
+                  }
+                  if (bestScore < MATCH_THRESHOLD) return '.'
+                  if (bestKey.startsWith("e_")) return '.'
+                  return bestKey[0]
+              }
+
+              fun analyze(bmp: Bitmap, boardRect: Rect, flipped: Boolean, templates: Map<String, FloatArray>): Array<Array<Char>> {
+                  val tiles = sliceTiles(bmp, boardRect)
+                  val screen = Array(8) { r -> Array(8) { c -> classify(tiles[r][c], templates) } }
+                  return if (!flipped) screen else Array(8) { r -> Array(8) { c -> screen[7 - r][7 - c] } }
+              }
+
+              fun boardToFen(board: Array<Array<Char>>, sideToMove: Char): String {
+                  val sb = StringBuilder()
+                  for (r in 0..7) {
+                      var empty = 0
+                      for (c in 0..7) {
+                          val ch = board[r][c]
+                          if (ch == '.') empty++
+                          else { if (empty > 0) { sb.append(empty); empty = 0 }; sb.append(ch) }
+                      }
+                      if (empty > 0) sb.append(empty)
+                      if (r < 7) sb.append('/')
+                  }
+                  sb.append(" $sideToMove KQkq - 0 1")
+                  return sb.toString()
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/devicecare/monitor/OverlayView.kt << 'EOF'
+          package com.devicecare.monitor
+
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.PointF
+          import android.graphics.Rect
+          import android.view.View
+          import kotlin.math.atan2
+          import kotlin.math.cos
+          import kotlin.math.sin
+          import kotlin.random.Random
+
+          class OverlayView(ctx: Context) : View(ctx) {
+
+              var boardRect: Rect? = null
+              var flipped: Boolean = false
+              var fromSq: String? = null
+              var toSq: String? = null
+              var showArrow: Boolean = false
+              var calibrating: Boolean = false
+              var calPoints: MutableList<PointF> = mutableListOf()
+
+              private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = EngineConfig.arrowColor
+                  strokeWidth = 16f; style = Paint.Style.STROKE
+                  strokeCap = Paint.Cap.ROUND
+                  setShadowLayer(6f, 0f, 2f, Color.argb(120, 0, 0, 0))
+              }
+              private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = EngineConfig.arrowColor; style = Paint.Style.FILL
+                  setShadowLayer(6f, 0f, 2f, Color.argb(120, 0, 0, 0))
+              }
+              private val calPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.argb(220, 255, 255, 0); strokeWidth = 6f
+                  style = Paint.Style.STROKE
+              }
+
+              private fun syncColor() {
+                  arrowPaint.color = EngineConfig.arrowColor
+                  headPaint.color = EngineConfig.arrowColor
+              }
+
+              private fun squareToScreen(sq: String, r: Rect): PointF {
+                  val file = sq[0] - 'a'; val rank = sq[1] - '1'
+                  val col: Int; val row: Int
+                  if (!flipped) { col = file; row = 7 - rank } else { col = 7 - file; row = rank }
+                  val cw = r.width() / 8f; val ch = r.height() / 8f
+                  return PointF(r.left + (col + 0.5f) * cw, r.top + (row + 0.5f) * ch)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  super.onDraw(canvas)
+                  if (calibrating) {
+                      for (p in calPoints) canvas.drawCircle(p.x, p.y, 18f, calPaint)
+                      return
+                  }
+                  if (!showArrow || !EngineConfig.showArrow) return
+                  syncColor()
+                  val r = boardRect ?: return
+                  val a = fromSq ?: return
+                  val b = toSq ?: return
+                  val p1 = squareToScreen(a, r); val p2 = squareToScreen(b, r)
+                  // small random jitter — each draw is 1-3px different, no fixed signature
+                  val jx1 = Random.nextInt(-3, 4).toFloat()
+                  val jy1 = Random.nextInt(-3, 4).toFloat()
+                  val jx2 = Random.nextInt(-3, 4).toFloat()
+                  val jy2 = Random.nextInt(-3, 4).toFloat()
+                  canvas.drawLine(p1.x + jx1, p1.y + jy1, p2.x + jx2, p2.y + jy2, arrowPaint)
+                  val ang = atan2((p2.y - p1.y).toDouble(), (p2.x - p1.x).toDouble())
+                  val headLen = 48f
+                  val headAng = Math.toRadians(28.0)
+                  val x1 = (p2.x + jx2 - headLen * cos(ang - headAng)).toFloat()
+                  val y1 = (p2.y + jy2 - headLen * sin(ang - headAng)).toFloat()
+                  val x2 = (p2.x + jx2 - headLen * cos(ang + headAng)).toFloat()
+                  val y2 = (p2.y + jy2 - headLen * sin(ang + headAng)).toFloat()
+                  val path = Path()
+                  path.moveTo(p2.x + jx2, p2.y + jy2); path.lineTo(x1, y1); path.lineTo(x2, y2); path.close()
+                  canvas.drawPath(path, headPaint)
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/devicecare/monitor/StockfishEngine.kt << 'EOF'
+          package com.devicecare.monitor
+
+          import android.annotation.SuppressLint
+          import android.content.Context
+          import android.os.Handler
+          import android.os.Looper
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import java.util.concurrent.LinkedBlockingQueue
+          import java.util.concurrent.TimeUnit
+          import kotlin.random.Random
+
+          class StockfishEngine(private val ctx: Context) {
+
+              private var webView: WebView? = null
+              private val handler = Handler(Looper.getMainLooper())
+              private val output = LinkedBlockingQueue<String>()
+              @Volatile private var ready = false
+
+              @SuppressLint("SetJavaScriptEnabled")
+              fun init(): Boolean {
+                  handler.post {
+                      try {
+                          val html = """
+                              <!DOCTYPE html>
+                              <html><head><meta charset="utf-8"><script src="stockfish.js"></script></head>
+                              <body><script>
+                              var sfReady = false, sf = null;
+                              function sendCmd(cmd) { if (sf && sfReady) sf.postMessage(cmd); }
+                              window.onload = function() {
+                                  if (typeof Stockfish === 'function') {
+                                      sf = Stockfish();
+                                      sf.onmessage = function(line) { AndroidBridge.onStockfishOutput(line); };
+                                      sfReady = true;
+                                      AndroidBridge.onStockfishOutput('__READY__');
+                                  } else {
+                                      AndroidBridge.onStockfishOutput('__NO_STOCKFISH__');
+                                  }
+                              };
+                              </script></body></html>
+                          """.trimIndent()
+
+                          webView = WebView(ctx).apply {
+                              settings.javaScriptEnabled = true
+                              settings.domStorageEnabled = true
+                              @Suppress("DEPRECATION") settings.allowFileAccess = true
+                              @Suppress("DEPRECATION") settings.allowFileAccessFromFileURLs = true
+                              @Suppress("DEPRECATION") settings.allowUniversalAccessFromFileURLs = true
+                              addJavascriptInterface(Bridge(), "AndroidBridge")
+                              webViewClient = WebViewClient()
+                              loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null)
+                          }
+                      } catch (_: Exception) { ready = false }
+                  }
+
+                  val deadline = System.currentTimeMillis() + 15000
+                  while (System.currentTimeMillis() < deadline) {
+                      val line = output.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                      if (line == "__READY__") {
+                          ready = true
+                          send("uci"); readUntil("uciok")
+                          send("setoption name Threads value 2")
+                          send("setoption name Hash value 32")
+                          send("isready"); readUntil("readyok")
+                          return true
+                      }
+                      if (line == "__NO_STOCKFISH__") return false
+                  }
+                  return false
+              }
+
+              inner class Bridge {
+                  @JavascriptInterface
+                  fun onStockfishOutput(msg: String) { output.offer(msg) }
+              }
+
+              private fun send(cmd: String) {
+                  handler.post {
+                      val q = "\"" + cmd.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+                      webView?.evaluateJavascript("sendCmd($q);", null)
+                  }
+              }
+
+              private fun readUntil(token: String, timeoutSec: Long = 15): String {
+                  val sb = StringBuilder()
+                  val deadline = System.currentTimeMillis() + timeoutSec * 1000
+                  while (System.currentTimeMillis() < deadline) {
+                      val line = output.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                      sb.appendLine(line)
+                      if (line.contains(token)) break
+                  }
+                  return sb.toString()
+              }
+
+              private fun applyConfig() {
+                  val elo = EngineConfig.maxElo
+                  val style = EngineConfig.humanStyle
+                  send("setoption name UCI_LimitStrength value false")
+                  send("setoption name UCI_Elo value 2850")
+                  var skill = 20
+                  when (style) {
+                      "Magnus Carlsen" -> skill = 20
+                      "Hikaru Nakamura" -> skill = 20
+                      "Bobby Fischer" -> skill = 18
+                      "Mikhail Tal" -> skill = 14
+                      "Ratanak Ωmega" -> skill = 20
+                  }
+                  if (elo <= 2850) {
+                      val mapped = (elo - 1500).coerceAtLeast(0) * (2850 - 1320) / (2850 - 1500) + 1320
+                      send("setoption name UCI_LimitStrength value true")
+                      send("setoption name UCI_Elo value ${mapped.coerceIn(1320, 2850)}")
+                  }
+                  send("setoption name Skill Level value $skill")
+              }
+
+              fun bestMove(fen: String): String? {
+                  if (!ready) return null
+                  applyConfig()
+                  send("ucinewgame")
+                  send("position fen $fen")
+                  // 8% of moves use shallow search — returns a weaker but plausible move
+                  val shallow = Random.nextInt(100) < 8
+                  val ms = if (shallow) {
+                      Random.nextInt(300, 600)
+                  } else if (EngineConfig.touchModeMax) {
+                      Random.nextInt(1600, 2400)
+                  } else {
+                      Random.nextInt(500, 900)
+                  }
+                  send("go movetime $ms")
+                  val deadline = System.currentTimeMillis() + 6000
+                  while (System.currentTimeMillis() < deadline) {
+                      val line = output.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                      if (line.startsWith("bestmove")) {
+                          return line.split(" ").getOrNull(1)?.takeIf { it != "(none)" }
+                      }
+                  }
+                  return null
+              }
+
+              fun isReady(): Boolean = ready
+
+              fun shutdown() {
+                  try { webView?.destroy() } catch (_: Exception) {}
+                  webView = null
+                  ready = false
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/devicecare/monitor/OverlayService.kt << 'EOF'
+          package com.devicecare.monitor
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Bitmap
+          import android.graphics.PixelFormat
+          import android.graphics.PointF
+          import android.graphics.Rect
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.Image
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.WindowManager
+          import androidx.core.app.NotificationCompat
+          import java.io.DataInputStream
+          import java.io.DataOutputStream
+          import java.io.File
+          import kotlin.random.Random
+
+          class OverlayService : Service() {
+
+              companion object {
+                  const val ACTION_START = "start"
+                  const val ACTION_CALIBRATE = "calibrate"
+                  const val ACTION_TEMPLATES = "templates"
+                  const val ACTION_FLIP = "flip"
+                  const val ACTION_SIDE = "side"
+                  const val ACTION_STOP = "stop"
+                  const val EXTRA_CODE = "code"
+                  const val EXTRA_DATA = "data"
+                  const val NOTIF_ID = 7
+                  const val CHANNEL = "devicecare_monitor"
+              }
+
+              private lateinit var wm: WindowManager
+              private lateinit var overlay: OverlayView
+              private lateinit var overlayParams: WindowManager.LayoutParams
+              private lateinit var projection: MediaProjection
+              private lateinit var reader: ImageReader
+              private var vDisplay: VirtualDisplay? = null
+              private val handler = Handler(Looper.getMainLooper())
+              private val stockfish = StockfishEngine(this)
+              private var templates: Map<String, FloatArray> = emptyMap()
+              private var boardRect: Rect? = null
+              private var flipped = false
+              private var sideToMove = 'w'
+              private var lastBoardKey = ""
+              private var calibrating = false
+              private var running = false
+              @Volatile private var engineReady = false
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  wm = getSystemService(WindowManager::class.java)
+                  ensureChannel()
+                  loadPersisted()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.action) {
+                      ACTION_START -> start(intent)
+                      ACTION_CALIBRATE -> beginCalibration()
+                      ACTION_TEMPLATES -> captureTemplates()
+                      ACTION_FLIP -> { flipped = !flipped; overlay.flipped = flipped; overlay.invalidate(); persist() }
+                      ACTION_SIDE -> { sideToMove = if (sideToMove == 'w') 'b' else 'w' }
+                      ACTION_STOP -> stopSelf()
+                  }
+                  return START_STICKY
+              }
+
+              private fun start(intent: Intent) {
+                  val code = intent.getIntExtra(EXTRA_CODE, 0)
+                  val data = intent.getParcelableExtra<Intent>(EXTRA_DATA) ?: return
+                  val notif = buildNotification()
+                  if (android.os.Build.VERSION.SDK_INT >= 29) {
+                      startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  } else startForeground(NOTIF_ID, notif)
+
+                  val mpm = getSystemService(MediaProjectionManager::class.java)
+                  projection = mpm.getMediaProjection(code, data)
+                  projection.registerCallback(object : MediaProjection.Callback() {
+                      override fun onStop() { stopSelf() }
+                  }, null)
+
+                  attachOverlay()
+                  startVirtualDisplay()
+                  if (!engineReady) {
+                      Thread { engineReady = stockfish.init() }.start()
+                  }
+                  running = true
+                  handler.postDelayed(::tick, jitterDelay())
+              }
+
+              private fun jitterDelay(): Long = Random.nextLong(700, 1400)
+
+              private fun startVirtualDisplay() {
+                  val dm = resources.displayMetrics
+                  reader = ImageReader.newInstance(dm.widthPixels, dm.heightPixels, PixelFormat.RGBA_8888, 2)
+                  vDisplay = projection.createVirtualDisplay(
+                      "devicecare", dm.widthPixels, dm.heightPixels, dm.densityDpi,
+                      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                      reader.surface, null, null
+                  )
+              }
+
+              private fun attachOverlay() {
+                  overlay = OverlayView(this)
+                  overlayParams = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  ).apply { gravity = Gravity.TOP or Gravity.START }
+                  wm.addView(overlay, overlayParams)
+              }
+
+              private fun setTouchable(touchable: Boolean) {
+                  overlayParams.flags = if (touchable)
+                      overlayParams.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                  else
+                      overlayParams.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  wm.updateViewLayout(overlay, overlayParams)
+              }
+
+              private fun beginCalibration() {
+                  calibrating = true
+                  overlay.calibrating = true
+                  overlay.calPoints.clear()
+                  overlay.invalidate()
+                  setTouchable(true)
+                  overlay.setOnTouchListener { _, ev ->
+                      if (ev.action == MotionEvent.ACTION_DOWN) {
+                          overlay.calPoints.add(PointF(ev.rawX, ev.rawY))
+                          overlay.invalidate()
+                          if (overlay.calPoints.size == 2) {
+                              val a = overlay.calPoints[0]; val b = overlay.calPoints[1]
+                              boardRect = Rect(
+                                  minOf(a.x, b.x).toInt(), minOf(a.y, b.y).toInt(),
+                                  maxOf(a.x, b.x).toInt(), maxOf(a.y, b.y).toInt()
+                              )
+                              overlay.boardRect = boardRect
+                              calibrating = false
+                              overlay.calibrating = false
+                              setTouchable(false)
+                              overlay.setOnTouchListener(null)
+                              persist()
+                          }
+                      }
+                      true
+                  }
+              }
+
+              private fun captureTemplates() {
+                  val bmp = grabFrame() ?: return
+                  val rect = boardRect ?: return
+                  templates = BoardAnalyzer.captureTemplates(bmp, rect, flipped)
+                  persistTemplates()
+              }
+
+              private fun grabFrame(): Bitmap? {
+                  val img = reader.acquireLatestImage() ?: return null
+                  try { return imageToBitmap(img) } finally { img.close() }
+              }
+
+              private fun imageToBitmap(image: Image): Bitmap {
+                  val plane = image.planes[0]
+                  val buffer = plane.buffer
+                  val ps = plane.pixelStride
+                  val rs = plane.rowStride
+                  val pad = rs - ps * image.width
+                  val bmp = Bitmap.createBitmap(image.width + pad / ps, image.height, Bitmap.Config.ARGB_8888)
+                  bmp.copyPixelsFromBuffer(buffer)
+                  return Bitmap.createBitmap(bmp, 0, 0, image.width, image.height)
+              }
+
+              private fun tick() {
+                  if (!running) return
+                  val rect = boardRect
+                  if (rect == null || templates.isEmpty() || !engineReady) {
+                      handler.postDelayed(::tick, jitterDelay()); return
+                  }
+                  overlay.showArrow = false; overlay.invalidate()
+                  handler.postDelayed({
+                      val bmp = grabFrame()
+                      if (bmp != null) {
+                          val board = BoardAnalyzer.analyze(bmp, rect, flipped, templates)
+                          val key = board.joinToString("") { it.joinToString("") }
+                          if (key != lastBoardKey) {
+                              lastBoardKey = key
+                              sideToMove = if (sideToMove == 'w') 'b' else 'w'
+                          }
+                          val fen = BoardAnalyzer.boardToFen(board, sideToMove)
+                          Thread {
+                              val mv = stockfish.bestMove(fen)
+                              if (mv != null && mv.length >= 4) {
+                                  handler.post {
+                                      overlay.fromSq = mv.substring(0, 2)
+                                      overlay.toSq = mv.substring(2, 4)
+                                      overlay.showArrow = true
+                                      overlay.invalidate()
+                                  }
+                              }
+                          }.start()
+                      }
+                      handler.postDelayed(::tick, jitterDelay())
+                  }, Random.nextLong(80, 200))
+              }
+
+              override fun onDestroy() {
+                  running = false
+                  handler.removeCallbacksAndMessages(null)
+                  try { vDisplay?.release() } catch (_: Exception) {}
+                  try { reader.close() } catch (_: Exception) {}
+                  try { stockfish.shutdown() } catch (_: Exception) {}
+                  try { wm.removeView(overlay) } catch (_: Exception) {}
+                  super.onDestroy()
+              }
+
+              private val prefs by lazy { getSharedPreferences("devicecare_monitor", MODE_PRIVATE) }
+
+              private fun persist() {
+                  val p = prefs.edit()
+                  boardRect?.let { p.putInt("L", it.left).putInt("T", it.top).putInt("R", it.right).putInt("B", it.bottom) }
+                  p.putBoolean("flip", flipped)
+                  p.apply()
+              }
+
+              private fun loadPersisted() {
+                  if (prefs.contains("L")) {
+                      boardRect = Rect(prefs.getInt("L", 0), prefs.getInt("T", 0), prefs.getInt("R", 0), prefs.getInt("B", 0))
+                  }
+                  flipped = prefs.getBoolean("flip", false)
+                  val tf = File(filesDir, "templates.bin")
+                  if (tf.exists()) {
+                      DataInputStream(tf.inputStream().buffered()).use { dis ->
+                          val n = dis.readInt()
+                          val m = HashMap<String, FloatArray>()
+                          repeat(n) {
+                              val len = dis.readInt()
+                              val key = String(ByteArray(len).also { dis.readFully(it) })
+                              val cnt = dis.readInt()
+                              val arr = FloatArray(cnt)
+                              repeat(cnt) { arr[it] = dis.readFloat() }
+                              m[key] = arr
+                          }
+                          templates = m
+                      }
+                  }
+              }
+
+              private fun persistTemplates() {
+                  val tf = File(filesDir, "templates.bin")
+                  DataOutputStream(tf.outputStream().buffered()).use { dos ->
+                      dos.writeInt(templates.size)
+                      for ((k, v) in templates) {
+                          val kb = k.toByteArray()
+                          dos.writeInt(kb.size); dos.write(kb)
+                          dos.writeInt(v.size); v.forEach { dos.writeFloat(it) }
+                      }
+                  }
+              }
+
+              private fun ensureChannel() {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  if (nm.getNotificationChannel(CHANNEL) == null) {
+                      nm.createNotificationChannel(NotificationChannel(CHANNEL, "Device Monitor", NotificationManager.IMPORTANCE_LOW))
+                  }
+              }
+
+              private fun buildNotification(): Notification =
+                  NotificationCompat.Builder(this, CHANNEL)
+                      .setContentTitle("Device Care")
+                      .setContentText("Running in background")
+                      .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                      .setOngoing(true)
+                      .build()
+          }
+          EOF
+
+          cat > app/src/main/java/com/devicecare/monitor/MainActivity.kt << 'EOF'
+          package com.devicecare.monitor
+
+          import android.Manifest
+          import android.content.Intent
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.View
+          import android.widget.*
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.appcompat.widget.SwitchCompat
+          import androidx.core.content.ContextCompat
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var mpm: MediaProjectionManager
+
+              private val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+                  if (res.resultCode == RESULT_OK && res.data != null) {
+                      val i = Intent(this, OverlayService::class.java).apply {
+                          action = OverlayService.ACTION_START
+                          putExtra(OverlayService.EXTRA_CODE, res.resultCode)
+                          putExtra(OverlayService.EXTRA_DATA, res.data)
+                      }
+                      ContextCompat.startForegroundService(this, i)
+                      toast("running")
+                  } else toast("denied")
+              }
+
+              private val styleList = arrayOf(
+                  "Ratanak Ωmega", "Magnus Carlsen", "Hikaru Nakamura", "Bobby Fischer", "Mikhail Tal"
+              )
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  setContentView(R.layout.activity_main)
+                  mpm = getSystemService(MediaProjectionManager::class.java)
+
+                  if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+
+                  val panel = findViewById<View>(R.id.panelContainer)
+                  val switchPanel = findViewById<SwitchCompat>(R.id.switchPanel)
+                  switchPanel.setOnCheckedChangeListener { _, checked ->
+                      panel.visibility = if (checked) View.VISIBLE else View.GONE
+                  }
+
+                  findViewById<SwitchCompat>(R.id.switchArrow).setOnCheckedChangeListener { _, on -> EngineConfig.showArrow = on }
+                  findViewById<SwitchCompat>(R.id.switchTouch).setOnCheckedChangeListener { _, on -> EngineConfig.touchModeMax = on }
+
+                  findViewById<View>(R.id.swatchGreen).setOnClickListener { EngineConfig.arrowColor = 0xFF00DC00.toInt() }
+                  findViewById<View>(R.id.swatchRed).setOnClickListener { EngineConfig.arrowColor = 0xFFFF2A2A.toInt() }
+                  findViewById<View>(R.id.swatchBlue).setOnClickListener { EngineConfig.arrowColor = 0xFF2A7AFF.toInt() }
+                  findViewById<View>(R.id.swatchGold).setOnClickListener { EngineConfig.arrowColor = 0xFFE8C87A.toInt() }
+                  findViewById<View>(R.id.swatchPurple).setOnClickListener { EngineConfig.arrowColor = 0xFFB02AFF.toInt() }
+
+                  val seek = findViewById<SeekBar>(R.id.seekElo)
+                  val tvElo = findViewById<TextView>(R.id.tvElo)
+                  seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                          val elo = 1500 + p * 100
+                          tvElo.text = elo.toString()
+                          EngineConfig.maxElo = elo
+                      }
+                      override fun onStartTrackingTouch(s: SeekBar?) {}
+                      override fun onStopTrackingTouch(s: SeekBar?) {}
+                  })
+                  seek.progress = 14
+                  tvElo.text = "2900"
+
+                  val spinner = findViewById<Spinner>(R.id.spinnerStyle)
+                  spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, styleList)
+                  spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                      override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                          EngineConfig.humanStyle = styleList[pos]
+                      }
+                      override fun onNothingSelected(parent: AdapterView<*>?) {}
+                  }
+
+                  findViewById<Button>(R.id.btnAnalyse).setOnClickListener {
+                      EngineConfig.analyseRunning = true
+                      if (!Settings.canDrawOverlays(this)) { toast("overlay first"); return@setOnClickListener }
+                      captureLauncher.launch(mpm.createScreenCaptureIntent())
+                  }
+
+                  findViewById<Button>(R.id.btnOverlay).setOnClickListener {
+                      if (!Settings.canDrawOverlays(this)) {
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      } else toast("already granted")
+                  }
+                  findViewById<Button>(R.id.btnCapture).setOnClickListener {
+                      if (!Settings.canDrawOverlays(this)) { toast("overlay first"); return@setOnClickListener }
+                      captureLauncher.launch(mpm.createScreenCaptureIntent())
+                  }
+                  findViewById<Button>(R.id.btnCalibrate).setOnClickListener { send(OverlayService.ACTION_CALIBRATE) }
+                  findViewById<Button>(R.id.btnTemplates).setOnClickListener { send(OverlayService.ACTION_TEMPLATES) }
+                  findViewById<Button>(R.id.btnFlip).setOnClickListener { send(OverlayService.ACTION_FLIP) }
+                  findViewById<Button>(R.id.btnSide).setOnClickListener { send(OverlayService.ACTION_SIDE) }
+                  findViewById<Button>(R.id.btnStop).setOnClickListener { send(OverlayService.ACTION_STOP) }
+              }
+
+              private fun send(action: String) {
+                  val i = Intent(this, OverlayService::class.java).apply { this.action = action }
+                  startForegroundService(i)
+              }
+
+              private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+          }
+          EOF
+
+      - name: Download stockfish.js
+        run: |
+          cd app/src/main/assets
+          URLS=(
+            "https://github.com/nmrugg/stockfish.js/releases/download/v10.0.2/stockfish.js"
+            "https://unpkg.com/stockfish@10.0.2/stockfish.js"
+            "https://cdn.jsdelivr.net/npm/stockfish@10.0.2/stockfish.js"
+          )
+          for u in "${URLS[@]}"; do
+            echo "trying $u"
+            if curl -L --fail --max-time 60 -o stockfish.js "$u"; then
+              SIZE=$(stat -c%s stockfish.js || echo 0)
+              if [ "$SIZE" -gt 100000 ]; then
+                echo "got stockfish.js ($SIZE bytes)"
+                break
+              fi
+            fi
+          done
+          ls -la
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: devicecare-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
